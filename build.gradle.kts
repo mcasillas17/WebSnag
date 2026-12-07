@@ -9,12 +9,12 @@ buildscript {
     }
     configurations.classpath {
         resolutionStrategy.force(
-            "org.apache.commons:commons-lang3:3.20.0",
+            "org.apache.commons:commons-lang3:3.22.0",
             "org.apache.httpcomponents:httpclient:4.5.14",
-            "org.bitbucket.b_c:jose4j:0.9.6",
-            "org.bouncycastle:bcprov-jdk18on:1.85.2",
-            "org.bouncycastle:bcpkix-jdk18on:1.85",
-            "org.bouncycastle:bcutil-jdk18on:1.85",
+            "org.bitbucket.b_c:jose4j:0.9.7",
+            "org.bouncycastle:bcprov-jdk18on:1.87",
+            "org.bouncycastle:bcpkix-jdk18on:1.87",
+            "org.bouncycastle:bcutil-jdk18on:1.87",
             "org.jdom:jdom2:2.0.6.1",
         )
     }
@@ -27,23 +27,23 @@ plugins {
 }
 
 val patchedTransitiveDependencies = listOf(
-    "com.google.guava:guava:33.7.1-jre",
-    "io.netty:netty-buffer:4.2.20.Final",
-    "io.netty:netty-codec:4.2.20.Final",
-    "io.netty:netty-codec-http:4.2.18.Final",
-    "io.netty:netty-codec-http2:4.2.18.Final",
-    "io.netty:netty-codec-socks:4.2.18.Final",
-    "io.netty:netty-common:4.2.18.Final",
-    "io.netty:netty-handler:4.2.18.Final",
-    "io.netty:netty-handler-proxy:4.2.18.Final",
-    "io.netty:netty-resolver:4.2.20.Final",
-    "io.netty:netty-transport:4.2.18.Final",
-    "io.netty:netty-transport-native-unix-common:4.2.18.Final",
-    "org.apache.commons:commons-lang3:3.20.0",
+    "com.google.guava:guava:33.8.0-jre",
+    "io.netty:netty-buffer:4.2.21.Final",
+    "io.netty:netty-codec:4.2.21.Final",
+    "io.netty:netty-codec-http:4.2.21.Final",
+    "io.netty:netty-codec-http2:4.2.21.Final",
+    "io.netty:netty-codec-socks:4.2.21.Final",
+    "io.netty:netty-common:4.2.21.Final",
+    "io.netty:netty-handler:4.2.21.Final",
+    "io.netty:netty-handler-proxy:4.2.21.Final",
+    "io.netty:netty-resolver:4.2.21.Final",
+    "io.netty:netty-transport:4.2.21.Final",
+    "io.netty:netty-transport-native-unix-common:4.2.21.Final",
+    "org.apache.commons:commons-lang3:3.22.0",
     "org.apache.httpcomponents:httpclient:4.5.14",
-    "org.bouncycastle:bcpkix-jdk18on:1.85",
-    "org.bouncycastle:bcprov-jdk18on:1.85.2",
-    "org.bouncycastle:bcutil-jdk18on:1.85",
+    "org.bouncycastle:bcpkix-jdk18on:1.87",
+    "org.bouncycastle:bcprov-jdk18on:1.87",
+    "org.bouncycastle:bcutil-jdk18on:1.87",
 )
 
 subprojects {
@@ -65,9 +65,9 @@ val minimumSecureBuildDependencyVersions = mapOf(
     "io.netty:netty-resolver" to "4.1.137",
     "io.netty:netty-transport" to "4.1.137",
     "io.netty:netty-transport-native-unix-common" to "4.1.137",
-    "org.apache.commons:commons-lang3" to "3.20.0",
+    "org.apache.commons:commons-lang3" to "3.22.0",
     "org.apache.httpcomponents:httpclient" to "4.5.13",
-    "org.bitbucket.b_c:jose4j" to "0.9.6",
+    "org.bitbucket.b_c:jose4j" to "0.9.7",
     "org.bouncycastle:bcpkix-jdk18on" to "1.84",
     "org.bouncycastle:bcprov-jdk18on" to "1.84",
     "org.bouncycastle:bcutil-jdk18on" to "1.84",
