@@ -1,10 +1,12 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest.mock import patch
@@ -153,6 +155,133 @@ class DeviceTestsTest(unittest.TestCase):
         self.assertIn("        default: smoke", workflow)
         self.assertIn("suite: ${{ github.event_name == 'workflow_dispatch' && inputs.suite || 'smoke' }}",
                       workflow)
+
+    def test_required_pr_workflows_keep_exact_check_names_without_pr_path_filters(self):
+        workflows = device_tests.ROOT / ".github/workflows"
+        expected_checks = {
+            "ci.yml": ("name: Validate", "name: Device safety"),
+            "device-tests.yml": ("name: Device (${{ inputs.suite || 'full' }}, API 36)",),
+            "codeql.yml": ("name: Analyze (${{ matrix.language }})",),
+            "dependency-graph.yml": ("name: Generate pull request snapshot",),
+            "dependency-review.yml": ("name: Review dependency changes",),
+        }
+        for filename, snippets in expected_checks.items():
+            text = (workflows / filename).read_text()
+            for snippet in snippets:
+                self.assertIn(snippet, text, filename)
+
+        for filename in ("ci.yml", "codeql.yml", "dependency-graph.yml", "dependency-review.yml"):
+            text = (workflows / filename).read_text()
+            pr_block = re.search(r"^  pull_request:\n((?:    .*\n)*)", text, re.MULTILINE)
+            self.assertIsNotNone(pr_block, filename)
+            self.assertNotRegex(pr_block.group(1), r"^\s*paths(?:-ignore)?:", filename)
+
+    def test_dependabot_groups_updates_monthly_with_cooldown(self):
+        config = (device_tests.ROOT / ".github/dependabot.yml").read_text()
+        self.assertEqual(2, config.count("interval: monthly"))
+        self.assertNotIn("interval: weekly", config)
+        self.assertEqual(2, config.count("default-days: 7"))
+        self.assertIn("gradle-minor-and-patch:", config)
+        self.assertIn("github-actions:", config)
+        self.assertIn("open-pull-requests-limit: 2", config)
+        self.assertIn("open-pull-requests-limit: 1", config)
+
+    def test_in_job_change_detection_scripts_classify_pr_and_non_pr_events(self):
+        def extract_run_block(workflow_name, step_name):
+            text = (device_tests.ROOT / ".github/workflows" / workflow_name).read_text()
+            match = re.search(
+                r"      - name: " + re.escape(step_name) + r"\n(?:        [^\n]*\n)*?        run: \|\n((?:          [^\n]*\n|\n)+)",
+                text,
+            )
+            self.assertIsNotNone(match, f"{workflow_name}: {step_name}")
+            return textwrap.dedent(match.group(1))
+
+        ci_script = extract_run_block("ci.yml", "Detect changed scope")
+        device_script = extract_run_block("device-tests.yml", "Detect device-relevant changes")
+        codeql_script = extract_run_block("codeql.yml", "Detect language-relevant changes")
+
+        def run_scope_script(script, changed_paths, event_name="pull_request", extra_env=None, rename_from=None):
+            repo = self.root / f"repo-{time.monotonic_ns()}"
+            repo.mkdir()
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git("init", "-b", "main")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            (repo / "README.md").write_text("base\n")
+            if rename_from:
+                src = repo / rename_from
+                src.parent.mkdir(parents=True, exist_ok=True)
+                src.write_text("old\n")
+            git("add", ".")
+            git("commit", "-m", "base")
+            before_sha = git("rev-parse", "HEAD")
+
+            git("checkout", "-b", "feature")
+            if rename_from:
+                (repo / changed_paths[0]).parent.mkdir(parents=True, exist_ok=True)
+                git("mv", rename_from, changed_paths[0])
+            else:
+                for rel in changed_paths:
+                    target = repo / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("changed\n")
+            git("add", "-A")
+            git("commit", "-m", "change")
+
+            if event_name == "pull_request":
+                git("checkout", "main")
+                git("merge", "--no-ff", "feature", "-m", "merge pr")
+
+            out_file = repo / "github_output.txt"
+            out_file.touch()
+            env = {
+                **os.environ,
+                "EVENT_NAME": event_name,
+                "BEFORE_SHA": before_sha if event_name == "push" else "",
+                "GITHUB_OUTPUT": str(out_file),
+                **(extra_env or {}),
+            }
+            subprocess.run(["bash", "-c", script], cwd=repo, env=env, check=True, capture_output=True, text=True)
+            return dict(line.split("=", 1) for line in out_file.read_text().splitlines() if "=" in line)
+
+        # Docs-only PR skips Validate Gradle/Python, Device emulator, and all 3 CodeQL languages.
+        self.assertEqual({"run_python": "false", "run_android": "false"}, run_scope_script(ci_script, ["docs/guide.md", "README.md"]))
+        self.assertEqual({"run_device": "false"}, run_scope_script(device_script, ["docs/guide.md", ".github/dependabot.yml"]))
+        for lang in ("java-kotlin", "actions", "python"):
+            self.assertEqual({"should_run": "false"}, run_scope_script(codeql_script, ["README.md"], extra_env={"LANGUAGE": lang}))
+
+        # Workflow-only PR runs Python controls + Actions CodeQL, skips Android build/emulator and other CodeQL languages.
+        self.assertEqual({"run_python": "true", "run_android": "false"}, run_scope_script(ci_script, [".github/workflows/release.yml"]))
+        self.assertEqual({"run_device": "false"}, run_scope_script(device_script, [".github/workflows/release.yml"]))
+        self.assertEqual({"should_run": "true"}, run_scope_script(codeql_script, [".github/workflows/release.yml"], extra_env={"LANGUAGE": "actions"}))
+        self.assertEqual({"should_run": "false"}, run_scope_script(codeql_script, [".github/workflows/release.yml"], extra_env={"LANGUAGE": "java-kotlin"}))
+        self.assertEqual({"should_run": "false"}, run_scope_script(codeql_script, [".github/workflows/release.yml"], extra_env={"LANGUAGE": "python"}))
+
+        # App Kotlin PR runs full Validate + Device + java-kotlin CodeQL, skips actions/python CodeQL.
+        self.assertEqual({"run_python": "true", "run_android": "true"}, run_scope_script(ci_script, ["app/src/main/Foo.kt"]))
+        self.assertEqual({"run_device": "true"}, run_scope_script(device_script, ["app/src/main/Foo.kt"]))
+        self.assertEqual({"should_run": "true"}, run_scope_script(codeql_script, ["app/src/main/Foo.kt"], extra_env={"LANGUAGE": "java-kotlin"}))
+        self.assertEqual({"should_run": "false"}, run_scope_script(codeql_script, ["app/src/main/Foo.kt"], extra_env={"LANGUAGE": "actions"}))
+        self.assertEqual({"should_run": "false"}, run_scope_script(codeql_script, ["app/src/main/Foo.kt"], extra_env={"LANGUAGE": "python"}))
+
+        # Renaming a Kotlin file into docs/ still triggers Android/Device/CodeQL (--no-renames).
+        self.assertEqual({"run_python": "true", "run_android": "true"}, run_scope_script(ci_script, ["docs/Foo.md"], rename_from="app/src/main/Foo.kt"))
+        self.assertEqual({"run_device": "true"}, run_scope_script(device_script, ["docs/Foo.md"], rename_from="app/src/main/Foo.kt"))
+        self.assertEqual({"should_run": "true"}, run_scope_script(codeql_script, ["docs/Foo.md"], rename_from="app/src/main/Foo.kt", extra_env={"LANGUAGE": "java-kotlin"}))
+
+        # Non-PR manual dispatch / schedule never skips even when last commit only touched docs.
+        self.assertEqual({"run_python": "true", "run_android": "true"}, run_scope_script(ci_script, ["README.md"], event_name="workflow_dispatch"))
+        self.assertEqual({"run_device": "true"}, run_scope_script(device_script, ["README.md"], event_name="schedule"))
+        self.assertEqual({"should_run": "true"}, run_scope_script(codeql_script, ["README.md"], event_name="schedule", extra_env={"LANGUAGE": "python"}))
+
+        # Push event uses BEFORE_SHA and only runs the changed language.
+        self.assertEqual({"should_run": "true"}, run_scope_script(codeql_script, ["scripts/ci/device_tests.py"], event_name="push", extra_env={"LANGUAGE": "python"}))
+        self.assertEqual({"should_run": "false"}, run_scope_script(codeql_script, ["scripts/ci/device_tests.py"], event_name="push", extra_env={"LANGUAGE": "java-kotlin"}))
 
     def test_smoke_includes_the_user_facing_recovery_safety_suite(self):
         self.assertIn(device_tests.PACKAGE + ".StorageRecoveryScreenTest", device_tests.SMOKE_CLASSES)

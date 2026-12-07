@@ -146,7 +146,10 @@ repository/organization scope or forwarded into PR workflows.
 
 Before each manual deployment approval, the owner must inspect the **exact current main
 SHA and version input** and confirm successful `Validate`, the device smoke context,
-all three `Analyze (...)` contexts and `Submit main snapshot` on that SHA. Also inspect
+all three `Analyze (...)` contexts and `Submit main snapshot` on that SHA (or, when
+post-merge main pushes skip duplicate/non-applicable work, on the merged up-to-date PR
+for that exact tree or via manual dispatch of `ci.yml` / `codeql.yml` / `dependency-graph.yml`
+on `main`). Also inspect
 the actual dependency generation, trusted submission and review for the merged PR,
 including the setup/configuration PR. PR-only checks are not expected to rerun as
 main-push jobs. The release workflow repeats release-control tests and dependency floors,

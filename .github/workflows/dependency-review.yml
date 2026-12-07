@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: dependency-review-${{ github.event.pull_request.number }}
@@ -15,7 +16,7 @@ jobs:
   review:
     name: Review dependency changes
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
 
     steps:
       - name: Detect trusted dependency submission workflow
@@ -26,6 +27,34 @@ jobs:
           result-encoding: string
           script: |
             const bootstrapBaseSha = "18119673093ced33b0d3cd6390e59fb1126aea32";
+            const docsOnlyPattern = /^(?:docs\/.+|README\.md|LICENSE|\.github\/dependabot\.yml)$/;
+            try {
+              const filesResponse = await github.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.payload.pull_request.number,
+                per_page: 100,
+                page: 1,
+              });
+              const changedFiles = filesResponse.data;
+              if (
+                Array.isArray(changedFiles) &&
+                changedFiles.length > 0 &&
+                changedFiles.length < 100 &&
+                changedFiles.every(
+                  (file) =>
+                    typeof file.filename === "string" &&
+                    docsOnlyPattern.test(file.filename) &&
+                    (!file.previous_filename || docsOnlyPattern.test(file.previous_filename)),
+                )
+              ) {
+                core.notice("Skipping dependency review for docs/metadata-only pull request.");
+                return "docs-only";
+              }
+            } catch (filesError) {
+              core.warning(`Could not classify PR changed files; running full dependency review: ${filesError.message}`);
+            }
+
             try {
               const response = await github.request("GET /repos/{owner}/{repo}/contents/{path}", {
                 owner: context.repo.owner,
@@ -70,5 +99,5 @@ jobs:
         with:
           fail-on-severity: moderate
           retry-on-snapshot-warnings: true
-          retry-on-snapshot-warnings-timeout: 1800
+          retry-on-snapshot-warnings-timeout: 600
           show-patched-versions: true

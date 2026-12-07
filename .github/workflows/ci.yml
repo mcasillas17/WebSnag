@@ -3,8 +3,6 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       suite:
@@ -30,15 +28,62 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
+      - name: Detect changed scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          run_python=true
+          run_android=true
+
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            run_python=false
+            run_android=false
+            file_count=0
+            while IFS= read -r -d '' file; do
+              file_count=$((file_count + 1))
+              case "$file" in
+                docs/*|README.md|LICENSE|.github/dependabot.yml)
+                  ;;
+                .github/CODEOWNERS|scripts/*|.github/workflows/codeql.yml|.github/workflows/dependency-graph.yml|.github/workflows/dependency-graph-submit.yml|.github/workflows/dependency-review.yml|.github/workflows/device-tests.yml|.github/workflows/release.yml|.github/workflows/release-build.yml)
+                  run_python=true
+                  ;;
+                *)
+                  run_python=true
+                  run_android=true
+                  ;;
+              esac
+            done < <(git diff --no-renames --name-only -z HEAD^1 HEAD)
+
+            if (( file_count == 0 )); then
+              run_python=true
+              run_android=true
+            fi
+          fi
+
+          if [[ "$run_python" == "false" && "$run_android" == "false" ]]; then
+            echo "Skipping Validate build and test steps for docs/metadata-only pull request."
+          elif [[ "$run_android" == "false" ]]; then
+            echo "Running Python control tests only; skipping Android/Gradle build for non-Android pull request."
+          fi
+
+          printf 'run_python=%s\n' "$run_python" >> "$GITHUB_OUTPUT"
+          printf 'run_android=%s\n' "$run_android" >> "$GITHUB_OUTPUT"
+
       - name: Set up Java 17
+        if: ${{ steps.scope.outputs.run_android == 'true' }}
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK 35
+        if: ${{ steps.scope.outputs.run_android == 'true' }}
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           accept-android-sdk-licenses: true
@@ -47,28 +92,34 @@ jobs:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
 
       - name: Set up Gradle
+        if: ${{ steps.scope.outputs.run_android == 'true' }}
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
           validate-wrappers: true
 
       - name: Test release version build logic
+        if: ${{ steps.scope.outputs.run_android == 'true' }}
         run: ./gradlew -p buildSrc test --no-daemon --no-configuration-cache
 
       - name: Test release trust and temporary-key lifecycle without credentials
+        if: ${{ steps.scope.outputs.run_python == 'true' }}
         run: python3 -B -m unittest discover -s scripts/release -p 'test_*.py' -v
 
       - name: Test device harness failure gates
+        if: ${{ steps.scope.outputs.run_python == 'true' }}
         run: python3 -B -m unittest discover -s scripts/ci -p 'test_*.py' -v
 
       - name: Verify build dependency security
+        if: ${{ steps.scope.outputs.run_android == 'true' }}
         run: ./gradlew verifyBuildDependencySecurity --no-daemon --no-configuration-cache
 
       - name: Test, lint, and build debug APK
+        if: ${{ steps.scope.outputs.run_android == 'true' }}
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug --continue --no-daemon
 
       - name: Upload failure reports
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.scope.outputs.run_android == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: validation-reports-${{ github.run_attempt }}
@@ -77,7 +128,7 @@ jobs:
             app/build/reports/lint-results-debug.*
             app/build/test-results/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
   device-safety:
     name: Device safety

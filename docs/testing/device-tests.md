@@ -13,11 +13,12 @@ See [migration failure and recovery](migrations.md#runtime-migration-failure-and
 ## Lanes and exact selection
 
 `.github/workflows/ci.yml` calls the reusable `device-tests.yml` with `suite: smoke` on every
-PR targeting main and main push. CI manual dispatch defaults to smoke and can select full.
+PR targeting main (in-job change detection skips emulator execution on strictly non-device PRs
+while still reporting the required check). CI manual dispatch defaults to smoke and can select full.
 Validate and Device safety run
 independently for bounded feedback latency. Both must pass; retain the existing CodeQL,
 dependency-review and dependency-graph requirements. The device workflow also runs full
-coverage weekly (Monday 06:23 UTC) and accepts a manual `smoke` or `full` selection (default full).
+coverage monthly (1st of each month at 06:23 UTC) and accepts a manual `smoke` or `full` selection (default full).
 Scheduled runs use the default branch. To validate a candidate before merge, dispatch `ci.yml`
 at its branch with `suite: full`; its local reusable-workflow call uses that same candidate.
 
@@ -96,12 +97,12 @@ or boot evidence fails the lane. Running one phase manually is not a passing lan
 
 ```mermaid
 flowchart TD
-    PR["PR / main push"] --> V["Existing Validate and security gates"]
+    PR["PR targeting main"] --> V["Existing Validate and security gates"]
     PR --> S["Device safety: 108-test smoke"]
     D["CI dispatch: smoke by default, full selectable"] --> V
     D -->|"smoke"| S
     D -->|"full"| F
-    M["Weekly / device dispatch"] --> F["Full: 125 tests, no inclusion filter"]
+    M["Monthly / device dispatch"] --> F["Full: 125 tests, no inclusion filter"]
     S --> E["Fresh API 36 emulator; disposable debug installation"]
     F --> E
     E --> R["Bounded connectedDebugAndroidTest"]
@@ -112,7 +113,7 @@ flowchart TD
     L -->|"All three exact phase results pass"| P["Pass device check after package cleanup"]
     X --> C["Uninstall synthetic apps; terminate and delete test AVD"]
     P --> C
-    C --> A["Status-only JSON artifact; seven-day retention"]
+    C --> A["Status-only JSON artifact; three-day retention"]
 ```
 
 ## Configuration and bounds
@@ -148,7 +149,7 @@ installation. Local runs require a separately created disposable AVD with the sa
 | Owned Gradle process-group termination grace | 10 seconds, then SIGKILL |
 | Workflow cleanup / artifact steps | 2 minutes each, within job budget |
 | Report input | At most 100 XML files, 10 MiB per file, 1,000 unique cases |
-| Uploaded artifact retention | 7 days |
+| Uploaded artifact retention | 3 days |
 
 Each invocation removes only generated connected-test reports and uninstalls the app/test
 packages from the verified disposable emulator before and after running. This also resets
